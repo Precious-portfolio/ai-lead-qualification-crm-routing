@@ -1,0 +1,297 @@
+{
+  "name": "02 - SLA Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        0,
+        0
+      ],
+      "id": "55a2a330-017a-4c62-a328-abd3ae4203db",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "select a.id as assignment_id, a.assigned_at, a.sla_due_at,\n       l.email, l.company_domain, l.qualification,\n       r.name as rep_name, r.hubspot_owner_id\nfrom assignments a\njoin leads l on l.id = a.lead_id\njoin sales_reps r on r.id = a.rep_id\nwhere a.responded_at is null\n  and a.escalated_at is null\n  and a.sla_due_at < now()\norder by a.sla_due_at\nlimit 50;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        224,
+        0
+      ],
+      "id": "9453d410-6527-4f27-9556-47c813d3896f",
+      "name": "Find Overdue",
+      "credentials": {
+        "postgres": {
+          "id": "HDJXOUPEcfG7LIWK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.hubapi.com/crm/v3/objects/contacts/search",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "hubspotAppToken",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ filterGroups: [ { filters: [ { propertyName: 'email', operator: 'EQ', value: $json.email } ] } ], properties: ['notes_last_contacted', 'hs_last_sales_activity_timestamp'] }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        448,
+        0
+      ],
+      "id": "e3cd2bef-b21b-46bc-811e-3a175ad73635",
+      "name": "Check Activity",
+      "retryOnFail": true,
+      "credentials": {
+        "hubspotAppToken": {
+          "id": "Iuoq1LqyYADwpP56",
+          "name": "HubSpot Service Key account"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "a715bcfe-d3d1-4977-97fc-100efae9e45b",
+              "leftValue": "={{ (() => { const p = $json.results?.[0]?.properties || {}; const t = p.hs_last_sales_activity_timestamp || p.notes_last_contacted; return !!t && new Date(t) > new Date($('Find Overdue').item.json.assigned_at); })() }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        672,
+        0
+      ],
+      "id": "bc791aee-b864-4e5e-ad0d-69a000527802",
+      "name": "Rep Acted?"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update assignments set escalated_at = now()\nwhere id = $1::uuid and escalated_at is null\nreturning id as assignment_id;",
+        "options": {
+          "queryReplacement": "={{ [ $('Find Overdue').item.json.assignment_id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        896,
+        96
+      ],
+      "id": "dfd9f073-b255-4754-86f4-2d3392b746be",
+      "name": "Claim Escalation",
+      "credentials": {
+        "postgres": {
+          "id": "HDJXOUPEcfG7LIWK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "authentication": "oAuth2",
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "value": "C0CTBR32UTU",
+          "mode": "list",
+          "cachedResultName": "new-leads"
+        },
+        "text": "=:rotating_light: SLA breached, no rep activity\nLead: {{ $('Find Overdue').item.json.email }} ({{ $('Find Overdue').item.json.qualification }})\nAssigned to: {{ $('Find Overdue').item.json.rep_name }}\nDeadline was: {{ $('Find Overdue').item.json.sla_due_at }}\nNo sales activity is logged in HubSpot. Please follow up now.",
+        "otherOptions": {
+          "includeLinkToWorkflow": false
+        }
+      },
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.7,
+      "position": [
+        1120,
+        96
+      ],
+      "id": "7d1af351-10c0-4d6e-9485-1b05d81aff48",
+      "name": "Escalate in Slack",
+      "webhookId": "da32061b-050d-4583-9e7b-6f7b2582ede9",
+      "credentials": {
+        "slackOAuth2Api": {
+          "id": "ASsO0cZr2rdOtv2Y",
+          "name": "Slack account 2"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "insert into execution_logs (event_id, step, status, detail)\nvalues ($1, 'sla_escalation', 'ok', $2::jsonb)\nreturning id;",
+        "options": {
+          "queryReplacement": "={{ [ 'assignment:' + $('Find Overdue').item.json.assignment_id, JSON.stringify({ email: $('Find Overdue').item.json.email, rep: $('Find Overdue').item.json.rep_name, sla_due_at: $('Find Overdue').item.json.sla_due_at }) ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1344,
+        96
+      ],
+      "id": "a14932d0-4e54-4a01-9981-1621d828da7b",
+      "name": "Log Escalation",
+      "credentials": {
+        "postgres": {
+          "id": "HDJXOUPEcfG7LIWK",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "update assignments set responded_at = now()\nwhere id = $1::uuid and responded_at is null\nreturning id;",
+        "options": {
+          "queryReplacement": "={{ [ $('Find Overdue').item.json.assignment_id ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        896,
+        -64
+      ],
+      "id": "52ec25cd-3ec3-434a-a55f-907e35b1c45c",
+      "name": "Mark Responded",
+      "credentials": {
+        "postgres": {
+          "id": "HDJXOUPEcfG7LIWK",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Find Overdue",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Overdue": {
+      "main": [
+        [
+          {
+            "node": "Check Activity",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Activity": {
+      "main": [
+        [
+          {
+            "node": "Rep Acted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rep Acted?": {
+      "main": [
+        [
+          {
+            "node": "Mark Responded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Claim Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim Escalation": {
+      "main": [
+        [
+          {
+            "node": "Escalate in Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Escalate in Slack": {
+      "main": [
+        [
+          {
+            "node": "Log Escalation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "206a5d61-3248-455a-a524-68e6061d699d",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "be4a362ceda8844577ff84b82289333e706d8fb51e087bfeeaf5b0222b675d11"
+  },
+  "nodeGroups": [],
+  "id": "WQcncnkIFTcLrfTT",
+  "tags": []
+}
