@@ -37,7 +37,7 @@ I built three connected workflows. The first processes each lead from webhook to
 ## Links
 
 - GitHub repository: https://github.com/Precious-portfolio/ai-lead-qualification-crm-routing
-- Demo video (7 minutes): ADD YOUR YOUTUBE LINK HERE
+- Demo video (3 minutes): https://drive.google.com/file/d/1qAz5EdKhpVWFlAoavsYwkiiLA5F1D96t/view?usp=drive_link
 - Case study: `case-study/case-study.md` in the repository
 - Test report: `tests/test-results.md` in the repository
 - Screenshots: `screenshots/` folder in the repository
