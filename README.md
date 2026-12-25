@@ -1,6 +1,7 @@
 # AI-Powered Inbound Lead Qualification and CRM Routing System
 
 An automation that takes inbound B2B leads from a webhook, cleans and validates them, enriches the company, scores the lead with deterministic rules plus an AI intent label, creates the HubSpot records, assigns a sales rep, alerts the team in Slack, and escalates leads nobody follows up. Failed leads are preserved and can be replayed.
+**Demo video:** [Watch the 3-minute walkthrough](https://drive.google.com/file/d/1qAz5EdKhpVWFlAoavsYwkiiLA5F1D96t/view?usp=drive_link)
 
 Built with n8n, Supabase (PostgreSQL), HubSpot CRM, Slack and Gemini, as a member of the StackedHQ AI automation community.
 
